@@ -31,3 +31,14 @@ Applied on top of upstream `UZ-SLAMLab/ORB_SLAM3` at commit
      TUM-VI room1, about 1 in 9 runs.
    - **Fix:** right-camera points now count as having no depth (skipped, like
      upstream's other non-stereo points), and the right octave index is corrected.
+6. `0006-fullinertialba-gauge-fix.patch`. Applies after 0001–0005.
+   - **Bug:** `Optimizer::FullInertialBA()` fixes no keyframe when called with
+     `bFixLocal=false` (IMU initialization, VIBA 1/2, global BA after a loop
+     closure). Visual-inertial BA cannot observe absolute position or heading, so
+     the solver is free to move the whole map rigidly.
+   - **Symptom:** in stereo-inertial on a RealSense D435i, VIBA 2 moved the whole
+     map, origin included, by about 4.7 m and 2.7°, while its shape changed by
+     8 cm. Every map-frame pose jumped by metres although tracking was correct.
+   - **Fix:** after optimizing, the result is moved rigidly so that the map's first
+     keyframe keeps its position and its heading (rotation about gravity). Roll and
+     pitch, which gravity makes observable, and all relative corrections are kept.

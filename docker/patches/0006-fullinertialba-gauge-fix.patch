@@ -1,0 +1,91 @@
+diff --git a/src/Optimizer.cc b/src/Optimizer.cc
+index b785be3..1abd277 100644
+--- a/src/Optimizer.cc
++++ b/src/Optimizer.cc
+@@ -726,6 +726,43 @@ void Optimizer::FullInertialBA(Map *pMap, int its, const bool bFixLocal, const l
+     optimizer.initializeOptimization();
+     optimizer.optimize(its);
+ 
++    // Gauge fix (pyorbslam3 patch 0006). Visual-inertial BA cannot observe absolute
++    // position or heading, and no keyframe is fixed when bFixLocal is false (IMU
++    // initialization, VIBA 1/2, global BA after loop closure), so the solver is free
++    // to move the whole map rigidly, often by metres. Undo that part: move the result
++    // so the map's first keyframe keeps its position and its heading (rotation about
++    // gravity). Roll/pitch (observable through gravity) and all relative corrections
++    // are kept.
++    Eigen::Matrix3d Rgauge = Eigen::Matrix3d::Identity();
++    Eigen::Vector3d tgauge = Eigen::Vector3d::Zero();
++    if(!bFixLocal)
++    {
++        KeyFrame* pAnchor = static_cast<KeyFrame*>(NULL);
++        for(size_t i=0; i<vpKFs.size(); i++)
++        {
++            KeyFrame* pKFi = vpKFs[i];
++            if(pKFi->mnId>maxKFid || pKFi->isBad())
++                continue;
++            if(!pAnchor || pKFi->mnId<pAnchor->mnId)
++                pAnchor = pKFi;
++        }
++        if(pAnchor)
++        {
++            VertexPose* VPa = static_cast<VertexPose*>(optimizer.vertex(pAnchor->mnId));
++            const Eigen::Matrix3d Rwb0 = pAnchor->GetImuRotation().cast<double>();
++            const Eigen::Vector3d twb0 = pAnchor->GetImuPosition().cast<double>();
++            const Eigen::Matrix3d Rwb1 = VPa->estimate().Rwb;
++            const Eigen::Vector3d twb1 = VPa->estimate().twb;
++            // twist of (Rwb0 * Rwb1^T) about the world z axis (gravity)
++            const Eigen::Quaterniond qd(Rwb0*Rwb1.transpose());
++            const double yaw = 2.0*std::atan2(qd.z(), qd.w());
++            Rgauge = Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()).toRotationMatrix();
++            tgauge = twb0 - Rgauge*twb1;
++        }
++    }
++    // the gauge transform applied to camera poses: Tcw' = Tcw * Twg^-1 with Twg = [Rgauge|tgauge]
++    const Sophus::SE3f Tgw(Rgauge.transpose().cast<float>(), (-Rgauge.transpose()*tgauge).cast<float>());
++
+ 
+     // Recover optimized data
+     //Keyframes
+@@ -738,11 +775,11 @@ void Optimizer::FullInertialBA(Map *pMap, int its, const bool bFixLocal, const l
+         if(nLoopId==0)
+         {
+             Sophus::SE3f Tcw(VP->estimate().Rcw[0].cast<float>(), VP->estimate().tcw[0].cast<float>());
+-            pKFi->SetPose(Tcw);
++            pKFi->SetPose(Tcw*Tgw);
+         }
+         else
+         {
+-            pKFi->mTcwGBA = Sophus::SE3f(VP->estimate().Rcw[0].cast<float>(),VP->estimate().tcw[0].cast<float>());
++            pKFi->mTcwGBA = Sophus::SE3f(VP->estimate().Rcw[0].cast<float>(),VP->estimate().tcw[0].cast<float>())*Tgw;
+             pKFi->mnBAGlobalForKF = nLoopId;
+ 
+         }
+@@ -751,11 +788,11 @@ void Optimizer::FullInertialBA(Map *pMap, int its, const bool bFixLocal, const l
+             VertexVelocity* VV = static_cast<VertexVelocity*>(optimizer.vertex(maxKFid+3*(pKFi->mnId)+1));
+             if(nLoopId==0)
+             {
+-                pKFi->SetVelocity(VV->estimate().cast<float>());
++                pKFi->SetVelocity((Rgauge*VV->estimate()).cast<float>());
+             }
+             else
+             {
+-                pKFi->mVwbGBA = VV->estimate().cast<float>();
++                pKFi->mVwbGBA = (Rgauge*VV->estimate()).cast<float>();
+             }
+ 
+             VertexGyroBias* VG;
+@@ -796,12 +833,12 @@ void Optimizer::FullInertialBA(Map *pMap, int its, const bool bFixLocal, const l
+ 
+         if(nLoopId==0)
+         {
+-            pMP->SetWorldPos(vPoint->estimate().cast<float>());
++            pMP->SetWorldPos((Rgauge*vPoint->estimate()+tgauge).cast<float>());
+             pMP->UpdateNormalAndDepth();
+         }
+         else
+         {
+-            pMP->mPosGBA = vPoint->estimate().cast<float>();
++            pMP->mPosGBA = (Rgauge*vPoint->estimate()+tgauge).cast<float>();
+             pMP->mnBAGlobalForKF = nLoopId;
+         }
+ 

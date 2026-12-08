@@ -45,6 +45,10 @@ ROS 2 package, which runs them live on a ZED 2i and an Intel RealSense D435i.
     and stereo-inertial with fisheye (KannalaBrandt8) cameras such as TUM-VI.
     The fixes are in `FrameDrawer::Update()`,
     `LocalMapping::CreateNewMapPoints()` and `LocalMapping::KeyFrameCulling()`.
+  - a fix that stops the full inertial bundle adjustment (IMU initialization
+    and global BA after a loop closure) from moving the whole map rigidly: the
+    map's first keyframe keeps its position and heading, so map-frame poses no
+    longer jump by metres when the IMU initialization completes.
 
 ## Installation
 
